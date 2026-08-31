@@ -97,7 +97,7 @@ class ResolutionPopup: UIViewController {
 // MARK: - 세그먼트/셀 구성 (포맷별 그룹핑 + 모든 fps 펼침)
 private extension ResolutionPopup {
 
-    static func buildSegments(from formats: [AVCaptureDevice.Format]) -> [Segment] {
+    private static func buildSegments(from formats: [AVCaptureDevice.Format]) -> [Segment] {
         var order: [String] = []
         var groups: [String: [Cell]] = [:]
 
@@ -144,7 +144,7 @@ private extension ResolutionPopup {
     }
 
     /// AVCaptureDevice.Format은 클래스라 동일 인스턴스 비교로 충분하다 (셀도 같은 배열에서 만들어짐).
-    func isCurrent(_ cell: Cell) -> Bool {
+    private func isCurrent(_ cell: Cell) -> Bool {
         guard let currentFormat else { return false }
         return cell.format === currentFormat && Int(cell.fps.rounded()) == Int(currentFps.rounded())
     }

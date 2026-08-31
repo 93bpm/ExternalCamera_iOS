@@ -63,8 +63,19 @@ class ExternalCameraViewController: UIViewController {
 
     private(set) var previewRotationAngle: CGFloat = 0
 
+    /// 외장 카메라를 채택하는 환경인지. `.external`은 iPadOS 17+ 전용 API이므로
+    /// 아이폰이거나 iOS 17 미만이면 내장 후면 카메라로 동작한다.
+    static var usesExternalCamera: Bool {
+        if #available(iOS 17.0, *) {
+            return UIDevice.current.userInterfaceIdiom == .pad
+        }
+        return false
+    }
+
     var supportedRotationAngles: [CGFloat] {
-        guard let connection = previewLayer?.connection else { return [] }
+        // ponytail: 회전은 iOS 17+ videoRotationAngle만 사용. 16에서는 비활성(빈 배열),
+        // 필요해지면 deprecated videoOrientation 경로를 추가할 것.
+        guard #available(iOS 17.0, *), let connection = previewLayer?.connection else { return [] }
 
         let angles: [CGFloat] = [0, 90, 180, 270]
         return angles.filter { connection.isVideoRotationAngleSupported($0) }
@@ -72,12 +83,20 @@ class ExternalCameraViewController: UIViewController {
     
     init() {
         
-        discoverySession = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.external],
-            mediaType: .video,
-            position: .unspecified
-        )
-        
+        if #available(iOS 17.0, *), Self.usesExternalCamera {
+            discoverySession = AVCaptureDevice.DiscoverySession(
+                deviceTypes: [.external],
+                mediaType: .video,
+                position: .unspecified
+            )
+        } else {
+            discoverySession = AVCaptureDevice.DiscoverySession(
+                deviceTypes: [.builtInWideAngleCamera],
+                mediaType: .video,
+                position: .back
+            )
+        }
+
         super.init(nibName: nil, bundle: nil)
         
         camera = discoverySession.devices.first
@@ -93,6 +112,21 @@ class ExternalCameraViewController: UIViewController {
         setupPlaceholder()
         setupNotifications()
         setupObservations()
+        requestCameraAccess()
+    }
+
+    /// 시작 시점에 한 번 요청. 미결정 상태로 세션을 시작하면 프리뷰가 검은 화면으로 남는다.
+    private func requestCameraAccess() {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined else { return }
+
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // 권한 이전에는 디바이스 목록이 비어 있을 수 있으므로 다시 조회한다
+                if self.camera == nil { self.camera = self.discoverySession.devices.first }
+                self.setupExternalCamera()
+            }
+        }
     }
     
     override func viewWillDisappear(_ animated: Bool) {
@@ -219,7 +253,8 @@ class ExternalCameraViewController: UIViewController {
     /// 프리뷰 회전 각도 변경 (프리뷰에만 적용되며 캡처 이미지에는 영향 없음)
     @discardableResult
     func didChangeRotation(_ angle: CGFloat) -> Bool {
-        guard let connection = previewLayer?.connection,
+        guard #available(iOS 17.0, *),
+              let connection = previewLayer?.connection,
               connection.isVideoRotationAngleSupported(angle) else {
             return false
         }
@@ -274,7 +309,13 @@ extension ExternalCameraViewController: AVCapturePhotoCaptureDelegate {
 
 private extension ExternalCameraViewController {
 
-    static let waitingMessage = "외장 카메라를 연결해주세요\niPadOS 17 이상 · USB-C · UVC 카메라 지원"
+    static var waitingMessage: String {
+        usesExternalCamera
+            ? "외장 카메라를 연결해주세요\niPadOS 17 이상 · USB-C · UVC 카메라 지원"
+            : "사용할 수 있는 카메라가 없습니다"
+    }
+
+    static let permissionMessage = "카메라 권한이 필요합니다\n설정 앱에서 카메라 접근을 허용해주세요"
 
     func setupPlaceholder() {
 
@@ -399,10 +440,8 @@ private extension ExternalCameraViewController {
                 
                 defer { self.setupFormatObservation() }
                 
-                // 외부 카메라 디바이스만 확인
-                let devices = (change.newValue ?? []).filter {
-                    $0.deviceType == .external && $0.hasMediaType(.video)
-                }
+                // 탐색 세션이 이미 모드에 맞는 디바이스 타입만 담고 있다
+                let devices = (change.newValue ?? []).filter { $0.hasMediaType(.video) }
                 
                 // 기존 세션을 로컬로 옮기고 참조를 먼저 비움 (직후 setupExternalCamera가 만드는 새 세션을 지우지 않도록)
                 let oldSession = self.captureSession
@@ -473,6 +512,15 @@ private extension ExternalCameraViewController {
         // 이미 구성된 세션이 있으면 재구성하지 않음 (레이아웃 변경 때마다 프리뷰가 재생성되는 것 방지)
         guard captureSession == nil else { return }
 
+        // 권한 미결정 상태에서 시작하면 검은 화면으로 남는다 → 응답 후 requestCameraAccess가 다시 호출
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:    break
+        case .notDetermined: return
+        default:
+            showPlaceholder(Self.permissionMessage)
+            return
+        }
+
         // 카메라가 없으면 연결 안내만 표시
         guard camera != nil else {
             showPlaceholder(Self.waitingMessage)
@@ -512,7 +560,7 @@ private extension ExternalCameraViewController {
             }
             
             // 기본은 회전 없음(0). 회전 버튼으로 선택한 각도가 있으면 재연결 시에도 유지
-            if connection.isVideoRotationAngleSupported(previewRotationAngle) {
+            if #available(iOS 17.0, *), connection.isVideoRotationAngleSupported(previewRotationAngle) {
                 connection.videoRotationAngle = previewRotationAngle
             }
         }

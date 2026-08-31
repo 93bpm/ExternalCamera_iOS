@@ -15,9 +15,9 @@ USB/외장(UVC) 카메라를 프리뷰하고 사진을 캡처·저장하는 데�
 ### iOS (`ios/`)
 
 - **스택**: Swift 5, UIKit, AVFoundation
-- **외장 카메라**: `AVCaptureDevice`의 `.external` 디바이스 타입
+- **카메라**: iPadOS 17+ 는 `.external`(외장 UVC), 아이폰 / iOS 17 미만은 내장 후면 카메라로 폴백
 - **의존성 (SPM)**: SnapKit, Then
-- **배포 타겟**: iOS 17.0+
+- **배포 타겟**: iOS 16.0+ / iPhone·iPad
 - **열기**: `ios/ExternalCamera.xcodeproj`
 - **자세한 내용**: [`ios/README.md`](ios/README.md)
 
